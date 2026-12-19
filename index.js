@@ -11,6 +11,9 @@ module.exports = function (app) {
 
   // Hard-coded paths for fresh water usage
   const FRESH_WATER_STATE_PATH = 'electrical.freshWaterPump.state';
+  const FRESH_WATER_NOTIFICATION_PATH =
+    'notifications.electrical.freshWaterPump';
+  const FRESH_WATER_ALARM_MS = 2 * 60 * 1000;
   const FRESH_WATER_ALLTIME_SECONDS_PATH =
     'tanks.freshWater.usage.allTime.seconds';
   const FRESH_WATER_ALLTIME_GALLONS_PATH =
@@ -40,6 +43,9 @@ module.exports = function (app) {
   // High wind alarm state
   let highWindAlarmActive = false;
   let windBelowSince = null;
+  // Fresh water alarm state
+  let freshWaterOnSince = null;
+  let freshWaterAlarmActive = false;
   let state = {
     freshWater: {
       // Stored in gallons
@@ -330,6 +336,17 @@ module.exports = function (app) {
     lastStates[key] = isOn;
   }
 
+  function setFreshWaterNotification(active) {
+    publishValue(FRESH_WATER_NOTIFICATION_PATH, {
+      state: active ? 'alarm' : 'normal',
+      method: active ? ['visual', 'sound'] : [],
+      message: active
+        ? 'Fresh water pump has been running for more than 2 minutes'
+        : 'Fresh water pump turned off',
+      timestamp: new Date().toISOString()
+    });
+  }
+
   function handleFreshWater(options, isOn) {
     const cfg = options.freshWater;
 
@@ -339,6 +356,15 @@ module.exports = function (app) {
     }
 
     if (isOn) {
+      const now = Date.now();
+      if (freshWaterOnSince == null) {
+        freshWaterOnSince = now;
+      }
+      if (!freshWaterAlarmActive && now - freshWaterOnSince >= FRESH_WATER_ALARM_MS) {
+        freshWaterAlarmActive = true;
+        setFreshWaterNotification(true);
+      }
+
       const secondsIncrement = POLL_MS / 1000;
       const ouncesIncrement =
         Number(cfg.ouncesPerSecond || 0) * secondsIncrement;
@@ -367,6 +393,12 @@ module.exports = function (app) {
       );
 
       saveState();
+    } else {
+      freshWaterOnSince = null;
+      if (freshWaterAlarmActive) {
+        freshWaterAlarmActive = false;
+        setFreshWaterNotification(false);
+      }
     }
   }
 
@@ -406,6 +438,10 @@ module.exports = function (app) {
     highWindAlarmActive = !!(existingWindAlarm
       && (existingWindAlarm.state === 'alarm' || existingWindAlarm.state === 'emergency'));
     windBelowSince = null;
+    const existingFreshWaterAlarm = readSelfValue(FRESH_WATER_NOTIFICATION_PATH);
+    freshWaterAlarmActive = !!(existingFreshWaterAlarm
+      && (existingFreshWaterAlarm.state === 'alarm' || existingFreshWaterAlarm.state === 'emergency'));
+    freshWaterOnSince = null;
     currentFreshWater = {
       currentGallons: 0,
       currentSeconds: 0
